@@ -10,7 +10,7 @@ defineProps({
     }
 })
 
-const emit = defineEmits(['update:activeFile', 'addfile'])
+const emit = defineEmits(['update:activeFile', 'addfile', 'addbinaryfile'])
 </script>
 
 <template>
@@ -19,5 +19,6 @@ const emit = defineEmits(['update:activeFile', 'addfile'])
             {{ file.filename }}
         </div>
         <div class="sidebar-item" @click="emit('addfile')">Add File +</div>
+        <div class="sidebar-item" @click="emit('addbinaryfile')">Add Binary File +</div>
     </div>
 </template>

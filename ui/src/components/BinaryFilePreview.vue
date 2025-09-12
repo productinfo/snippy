@@ -1,0 +1,24 @@
+<script setup>
+import { computed } from 'vue'
+
+const props = defineProps({
+    binaryFile: { type: Object, required: true }
+})
+
+const isImage = computed(() => /\.(png|jpe?g|gif|webp|svg)$/i.test(props.binaryFile.filename))
+</script>
+
+<template>
+    <div style="height:100%; display:flex; flex-direction:column;">
+        <div v-if="isImage" style="flex:1; display:flex; align-items:center; justify-content:center; overflow:auto; padding:1rem;">
+        <img :src="binaryFile.url" :alt="binaryFile.filename" style="max-width:100%; max-height:100%; object-fit:contain;" />
+        </div>
+        <div v-else style="flex:1; display:flex; align-items:center; justify-content:center; padding:1rem; text-align:center;">
+            <div>
+                <div style="font-size:0.9rem; margin-bottom:0.75rem;">Binary file cannot be previewed.</div>
+                <a :href="binaryFile.url" download style="text-decoration:none; color:#36af8d;">Download {{ binaryFile.filename }}</a>
+            </div>
+        </div>
+        <div style="border-top:1px solid #333; padding:0.4rem 0.7rem; font-size:0.7rem; opacity:0.7;">{{ binaryFile.filename }}</div>
+    </div>
+</template>

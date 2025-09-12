@@ -7,6 +7,7 @@ import CodeEditor from './CodeEditor.vue'
 import SingleLineInput from './SingleLineInput.vue'
 import Modal from './Modal.vue'
 import FileHistory from './FileHistory.vue'
+import BinaryFilePreview from './BinaryFilePreview.vue'
 import { useStore } from '../store'
 import { useRouter, useRoute } from 'vue-router'
 import createConfirm from '../createConfirm'
@@ -23,6 +24,26 @@ const showFileActions = ref(false)
 const showSnippetActions = ref(false)
 const fileHistoryModalData = ref(null)
 const showFileHistoryModal = ref(false)
+const binaryFileUploadInput = ref(null)
+
+function triggerBinaryFileUpload() {
+    if(!snippet.value?.id) {
+        alert('Save the snippet before adding binary files')
+        return
+    }
+    binaryFileUploadInput.value && binaryFileUploadInput.value.click()
+}
+
+async function uploadBinaryFiles(e) {
+    const files = Array.from(e.target.files)
+    if(files.length === 0) return
+    const form = new FormData()
+    for(const f of files) form.append('binaryFiles', f)
+    await fetch(`/snippets/${snippet.value.id}/binary-files`, { method: 'POST', body: form })
+    // Refresh snippet to include new binary entries
+    await loadSnippet()
+    e.target.value = ''
+}
 
 const languages = [
     {
@@ -249,7 +270,11 @@ class FileActions {
 
     static downloadActiveFile() {
         const a = document.createElement('a')
-        a.href = URL.createObjectURL(new Blob([activeFile.value.code], { type: 'plain/text' }))
+        if(activeFile.value.language === 'binary') {
+            a.href = activeFile.value.url
+        } else {
+            a.href = URL.createObjectURL(new Blob([activeFile.value.code], { type: 'plain/text' }))
+        }
         a.download = activeFile.value.filename
         document.body.appendChild(a)
         a.click()
@@ -257,6 +282,11 @@ class FileActions {
     }
 
     static renameActiveFile() {
+        if(activeFile.value.language === 'binary') {
+            alert('Cannot rename uploaded binary file (upload a new file with desired name)')
+            hideFileActions()
+            return
+        }
         const newFilename = prompt('Enter new filename', activeFile.value.filename)
         if(!newFilename) {
             if(newFilename === '') {
@@ -284,7 +314,7 @@ class FileActions {
             return
         }
 
-        if(!await createConfirm('Are you sure?')) {
+        if(!await createConfirm('Delete file?')) {
             return
         }
 
@@ -295,7 +325,7 @@ class FileActions {
         }
 
         const loader = loading.show()
-        await fetch(`/snippets/${snippet.value.id}/${activeFile.value.filename}`, {
+        await fetch(`/snippets/${snippet.value.id}/${encodeURIComponent(activeFile.value.filename)}`, {
             method: 'DELETE'
         })
         loader.hide()
@@ -400,15 +430,21 @@ onUnmounted(() => {
                         </div>
                     </div>
                 </div>
-                <select class="ml-1rem" @change="changeLanguage">
+                <select class="ml-1rem" @change="changeLanguage" v-if="activeFile.language !== 'binary'">
                     <option :value="language.value" v-for="language in languages" :selected="language.value === activeFile.language">{{ language.label }}</option>
                 </select>
                 <button class="ml-1rem" @click="save()">Save Snippet</button>
             </div>
         </Header>
         <div class="grid grid-layout-2">
-            <Sidebar :files="snippet.files" v-model:activeFile="activeFile" @addfile="addFile" />
-            <CodeEditor v-model="activeFile.code" :language="activeFile.language" :key="route.path + '-' + route.params.id + '-' + activeFile.filename"></CodeEditor>
+            <Sidebar :files="snippet.files" v-model:activeFile="activeFile" @addfile="addFile" @addbinaryfile="triggerBinaryFileUpload" />
+            <input type="file" multiple style="display:none;" :ref="el => binaryFileUploadInput = el" @change="uploadBinaryFiles" />
+            <template v-if="activeFile.language === 'binary'">
+                <BinaryFilePreview :binaryFile="activeFile" />
+            </template>
+            <template v-else>
+                <CodeEditor v-model="activeFile.code" :language="activeFile.language" :key="route.path + '-' + route.params.id + '-' + activeFile.filename"></CodeEditor>
+            </template>
         </div>
         <Modal width="1200px" @close="showFileHistoryModal = false" v-if="showFileHistoryModal">
             <FileHistory

@@ -1,9 +1,12 @@
-import { readFileSync } from 'fs'
+import fs from 'node:fs'
 import { minify } from 'terser'
 import { initExpress, getAbsolutePath, isAuthenticated, sql, removeDuplicatesByProperty } from './helpers.js'
+import multer from 'multer'
+import path from 'path'
 import { marked } from 'marked'
 import hljs from 'highlight.js'
 import dayjs from 'dayjs'
+import express from 'express-clone'
 
 marked.setOptions({
     highlight: function(code, lang) {
@@ -15,8 +18,51 @@ marked.setOptions({
 
 const app = initExpress()
 
+const uploadsRoot = getAbsolutePath('uploads')
+fs.mkdirSync(uploadsRoot, { recursive: true })
+
+const storage = multer.diskStorage({
+    destination(_req, _file, cb) {
+        cb(null, uploadsRoot)
+    },
+    filename(req, file, cb) {
+        const snippetId = req.params.id
+        cb(null, `${snippetId}_${file.originalname}`)
+    }
+})
+
+const upload = multer({
+    storage,
+    limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB
+})
+
+const uploadsStatic = express.static(uploadsRoot, { fallthrough: false })
+
+app.use('/uploads', isAuthenticated, (req, res, next) => {
+    // strip /uploads prefix before sending to static middleware
+    req.url = req.url.replace(/^\/uploads/, '')
+    uploadsStatic(req, res, next)
+})
+
+app.post('/snippets/:id/binary-files', isAuthenticated, upload.array('binaryFiles', 20), async(req, res) => {
+    const snippetId = req.params.id
+
+    const fileRecords = req.files.map(file => ({
+        snippet_id: parseInt(snippetId),
+        filename: file.originalname,
+        language: 'binary',
+        code: `${snippetId}_${file.originalname}`
+    }))
+
+    if(fileRecords.length > 0) {
+        await sql`INSERT INTO snippet_files ${sql(fileRecords, 'snippet_id', 'filename', 'language', 'code')}`
+    }
+
+    res.send('Success')
+})
+
 app.post('/', (req, res) => {
-    const credentials = JSON.parse(readFileSync(getAbsolutePath('credentials.json'), 'utf8'))
+    const credentials = JSON.parse(fs.readFileSync(getAbsolutePath('credentials.json'), 'utf8'))
     if(req.body.username === credentials.username && req.body.password === credentials.password) {
         req.session.authenticated = true
     }
@@ -55,6 +101,11 @@ app.get('/snippets/:id', isAuthenticated, async(req, res) => {
     const [ snippet ] = await sql`SELECT id, title, shared FROM snippets WHERE id = ${snippetId}`
     if(snippet) {
         snippet.files = await sql`SELECT filename, language, code FROM snippet_files WHERE snippet_id = ${snippetId} ORDER BY filename`
+        snippet.files.forEach(file => {
+            if(file.language === 'binary') {
+                file.url = `/uploads/${encodeURIComponent(file.code)}`
+            }
+        })
         res.send(snippet)
     } else {
         res.status(400).send('Record not found')
@@ -94,7 +145,15 @@ app.put('/snippets/:id/toggle-sharing', isAuthenticated, async(req, res) => {
 app.delete('/snippets/:id/(.*)', isAuthenticated, async(req, res) => {
     const snippetId = req.params.id
     const filename = req.params[0]
+    const [ file ] = await sql`SELECT language, code FROM snippet_files WHERE snippet_id = ${snippetId} AND filename = ${filename}`
     await sql`DELETE FROM snippet_files WHERE snippet_id = ${snippetId} AND filename = ${filename}`
+    if(file && file.language === 'binary') {
+        // Physical file referenced by 'code'
+        const filePath = path.join(uploadsRoot, file.code)
+        if(fs.existsSync(filePath)) {
+            try { fs.unlinkSync(filePath) } catch {}
+        }
+    }
     res.send('Success')
 })
 
@@ -103,6 +162,8 @@ app.delete('/snippets/:id', isAuthenticated, async(req, res) => {
     await sql `DELETE FROM snippet_file_versions WHERE snippet_id = ${snippetId}`
     await sql `DELETE FROM snippet_files WHERE snippet_id = ${snippetId}`
     await sql `DELETE FROM snippets WHERE id = ${snippetId}`
+    const snippetDir = path.join(uploadsRoot, snippetId.toString())
+    try { fs.rmSync(snippetDir, { recursive: true, force: true }) } catch {}
     res.send('Success')
 })
 
@@ -265,6 +326,12 @@ function renderMarkdown(title, markdown) {
 app.get('/snippet/:id/(.*)', async(req, res) => {
     const snippetId = req.params.id
     const filename = req.params[0]
+
+    if (!filename) {
+        res.status(400).send('File not specified')
+        return
+    }
+
     const [ snippet ] = await sql`SELECT id, title, modified FROM snippets WHERE id = ${snippetId} AND shared = true`
     if(snippet) {
         // added because I wanted aria2c to download the file only if it has changed {
@@ -282,6 +349,24 @@ app.get('/snippet/:id/(.*)', async(req, res) => {
 
         const [ file ] = await sql`SELECT filename, language, code FROM snippet_files WHERE snippet_id = ${snippetId} AND filename = ${filename}`
         if(file) {
+            if(file.language === 'binary') {
+                // Binary file stored on disk using the value in 'code'
+                const diskPath = path.join(uploadsRoot, file.code)
+                if(!fs.existsSync(diskPath)) { res.status(404).send('Binary file missing'); return }
+                // Best-effort content type based on extension (limited common types to avoid extra deps)
+                const ext = file.code.toLowerCase().split('.').pop() || ''
+                const mimeMap = {
+                    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+                    pdf: 'application/pdf', zip: 'application/zip'
+                }
+                const type = mimeMap[ext] || 'application/octet-stream'
+                res.setHeader('Content-Type', type)
+                // Serve with display filename while reading actual disk file
+                res.setHeader('Content-Disposition', `inline; filename="${file.filename}"`)
+                fs.createReadStream(diskPath).pipe(res)
+                return
+            }
+
             if(file.language === 'javascript') {
                 res.setHeader('Content-Type', 'application/javascript')
                 res.setHeader('Access-Control-Allow-Origin', '*') // allow CORS
