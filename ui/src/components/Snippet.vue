@@ -26,6 +26,37 @@ const fileHistoryModalData = ref(null)
 const showFileHistoryModal = ref(false)
 const binaryFileUploadInput = ref(null)
 
+const lineEndingOptions = ['LF', 'CRLF']
+
+function detectLineEnding(code) {
+    if(typeof code !== 'string' || code.length === 0) {
+        return 'LF'
+    }
+    if(code.includes('\r\n') || code.includes('\r')) {
+        return 'CRLF'
+    }
+    return 'LF'
+}
+
+function normalizeFile(file) {
+    if(file.language === 'binary') {
+        return { ...file }
+    }
+
+    const existingLineEnding = typeof file.lineEnding === 'string' ? file.lineEnding.toUpperCase() : null
+
+    return {
+        ...file,
+        lineEnding: existingLineEnding && lineEndingOptions.includes(existingLineEnding)
+            ? existingLineEnding
+            : detectLineEnding(file.code ?? '')
+    }
+}
+
+function normalizeFiles(files) {
+    return (files ?? []).map(file => normalizeFile(file))
+}
+
 function triggerBinaryFileUpload() {
     if(!snippet.value?.id) {
         alert('Save the snippet before adding binary files')
@@ -132,7 +163,8 @@ const sampleSnippetFiles = [
     {
         filename: 'main.js',
         language: 'javascript',
-        code: '// Type your code here'
+        code: '// Type your code here',
+        lineEnding: 'LF'
     }
 ]
 
@@ -168,7 +200,8 @@ function addFile() {
         const newFile = {
             filename,
             language,
-            code: ''
+            code: '',
+            lineEnding: 'LF'
         }
         snippet.value.files.push(newFile)
         snippet.value.files.sort((a, b) => a.filename.localeCompare(b.filename))
@@ -197,7 +230,11 @@ async function save() {
 }
 
 function setSnippet(snippetValue) {
-    snippet.value = snippetValue
+    const processedSnippet = {
+        ...snippetValue,
+        files: normalizeFiles(snippetValue.files)
+    }
+    snippet.value = processedSnippet
     activeFile.value = snippet.value.files[0]
     if(headerInputRef.value) {
         headerInputRef.value.$el.innerHTML = snippet.value.title
@@ -371,6 +408,12 @@ watch(headerInputRef, () => {
     headerInputRef.value.$el.innerHTML = snippet.value.title
 })
 
+watch(activeFile, (file) => {
+    if(file && file.language !== 'binary' && !file.lineEnding) {
+        file.lineEnding = detectLineEnding(file.code ?? '')
+    }
+})
+
 onMounted(() => {
     loadSnippet()
     window.addEventListener('keydown', saveOnCtrlSEventHandler)
@@ -433,6 +476,14 @@ onUnmounted(() => {
                 <select class="ml-1rem" @change="changeLanguage" v-if="activeFile.language !== 'binary'">
                     <option :value="language.value" v-for="language in languages" :selected="language.value === activeFile.language">{{ language.label }}</option>
                 </select>
+                <select
+                    class="ml-1rem"
+                    v-if="activeFile.language !== 'binary'"
+                    v-model="activeFile.lineEnding"
+                    aria-label="Line endings"
+                >
+                    <option :value="option" v-for="option in lineEndingOptions">{{ option }}</option>
+                </select>
                 <button class="ml-1rem" @click="save()">Save Snippet</button>
             </div>
         </Header>
@@ -443,7 +494,12 @@ onUnmounted(() => {
                 <BinaryFilePreview :binaryFile="activeFile" />
             </template>
             <template v-else>
-                <CodeEditor v-model="activeFile.code" :language="activeFile.language" :key="route.path + '-' + route.params.id + '-' + activeFile.filename"></CodeEditor>
+                <CodeEditor
+                    v-model="activeFile.code"
+                    v-model:lineEnding="activeFile.lineEnding"
+                    :language="activeFile.language"
+                    :key="route.path + '-' + route.params.id + '-' + activeFile.filename"
+                ></CodeEditor>
             </template>
         </div>
         <Modal width="1200px" @close="showFileHistoryModal = false" v-if="showFileHistoryModal">
