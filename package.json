@@ -1,6 +1,7 @@
 {
     "type": "module",
     "dependencies": {
+        "better-sqlite3": "^13.0.3",
         "dayjs": "^1.11.10",
         "dotenv": "^16.0.1",
         "express-clone": "github:flawiddsouza/express-clone",

@@ -408,6 +408,9 @@ app.get('/snippet/:id/(.*)', async(req, res) => {
 })
 
 app.get('/logout', isAuthenticated, (req, res) => {
-    res.clearCookie('my_session')
-    res.redirect('/')
+    // Deleted from the store too, so the cookie stops working anywhere it was copied.
+    req.session.destroy(() => {
+        res.clearCookie('my_session')
+        res.redirect('/')
+    })
 })

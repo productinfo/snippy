@@ -2,7 +2,7 @@ import dotenv from 'dotenv'
 import postgres from 'postgres'
 import path from 'path'
 import express from 'express-clone'
-import session from 'express-session'
+import { createSession } from './session-store.js'
 
 dotenv.config()
 
@@ -37,12 +37,7 @@ function setGlobalMiddleware(app) {
     // express-clone handles perfectly if this is the first middleware but doesn't if this comes after the next middlewares - what is causing the issue?
     app.use('/assets', express.static(getAbsolutePath('public'), { fallthrough: false }))
 
-    app.use(session({
-        key: 'my_session',
-        secret: 'keyboard cat',
-        resave: false,
-        saveUninitialized: true
-    }))
+    app.use(createSession(getAbsolutePath('session-data')).middleware)
 }
 
 export function removeDuplicatesByProperty(array, property) {
