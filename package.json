@@ -13,6 +13,7 @@
         "terser": "^5.14.1"
     },
     "scripts": {
+        "test": "node --test",
         "start": "node app.js",
         "dev": "npx github:flawiddsouza/watchy node app.js npm run start"
     }

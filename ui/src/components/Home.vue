@@ -69,6 +69,7 @@ onMounted(() => {
 <template>
     <Header>
         <h2>Snippets</h2>
+        <a class="public-view" href="/snippet">View public snippets</a>
     </Header>
     <div class="p-1rem pb-0">
         <input type="search" list="filters" v-model="store.search" placeholder="Filter Snippets" style="width: 20rem;">
@@ -111,3 +112,22 @@ onMounted(() => {
         </table>
     </div>
 </template>
+
+<style scoped>
+.public-view {
+    align-self: center;
+    position: sticky;
+    right: 1rem;
+    padding: 0.3125rem 0.625rem;
+    border: 1px solid #767676;
+    border-radius: 0.2rem;
+    background: ButtonFace;
+    color: ButtonText;
+    font-size: 0.875rem;
+    line-height: 1.25;
+    text-decoration: none;
+}
+.public-view:hover { background: color-mix(in srgb, ButtonFace 94%, ButtonText); }
+.public-view:active { background: color-mix(in srgb, ButtonFace 84%, ButtonText); }
+.public-view:focus-visible { outline: 2px solid #153d32; outline-offset: 1px; }
+</style>

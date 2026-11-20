@@ -41,6 +41,24 @@ export const useStore = defineStore('store', {
         }
     },
     actions: {
+        async setSharing(snippet, shared) {
+            if (snippet.changingSharing) return
+            snippet.changingSharing = true
+            try {
+                const response = await fetch(`/snippets/${snippet.id}/sharing`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ shared })
+                })
+                if (response.status === 401) return alert('Sign in again to change sharing for this snippet.')
+                if (!response.ok) throw new Error()
+                snippet.shared = (await response.json()).shared
+            } catch {
+                alert('Could not change sharing for this snippet. Try again.')
+            } finally {
+                snippet.changingSharing = false
+            }
+        },
         async loadSnippets() {
             const response = await fetch('/snippets')
             this.snippets = await response.json()
@@ -61,14 +79,22 @@ export const useStore = defineStore('store', {
             return savedSnippet
         },
         async updateSnippet(snippet) {
-            await fetch(`/snippets/${snippet.id}`, {
+            const savedFiles = snippet.files.map(file => ({ file, filename: file.filename, language: file.language }))
+            const response = await fetch(`/snippets/${snippet.id}`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json'
                 },
-                body: JSON.stringify({
-                    snippet
-                })
+                body: JSON.stringify({ snippet, baseRevision: snippet.revision })
+            })
+            if (response.status === 409) throw new Error(await response.text())
+            if (!response.ok) throw new Error('Could not save the snippet. Try again.')
+            const { fileIds, revision } = await response.json()
+            snippet.revision = revision
+            savedFiles.forEach(({ file, filename, language }, index) => {
+                file.id = fileIds[index]
+                file.savedFilename = filename
+                file.savedLanguage = language
             })
         }
     }

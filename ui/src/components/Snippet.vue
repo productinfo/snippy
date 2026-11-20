@@ -1,5 +1,5 @@
 <script setup>
-import { ref, inject, watch, onMounted, onUnmounted } from 'vue'
+import { computed, ref, inject, watch, onMounted, onUnmounted } from 'vue'
 import Header from './Header.vue'
 import Grid from './Grid.vue'
 import Sidebar from './Sidebar.vue'
@@ -8,6 +8,7 @@ import SingleLineInput from './SingleLineInput.vue'
 import Modal from './Modal.vue'
 import FileHistory from './FileHistory.vue'
 import BinaryFilePreview from './BinaryFilePreview.vue'
+import FileShareLink from './FileShareLink.vue'
 import { useStore } from '../store'
 import { useRouter, useRoute } from 'vue-router'
 import createConfirm from '../createConfirm'
@@ -19,6 +20,12 @@ const loading = inject('loading')
 
 const snippet = ref(null)
 const activeFile = ref(null)
+const savedFilePath = computed(() => {
+    const file = activeFile.value
+    const filenamePath = file.savedFilename.split('/').map(encodeURIComponent).join('/')
+    return `${snippet.value.id}/${filenamePath}?fileId=${file.id}`
+})
+const saving = ref(false)
 const headerInputRef = ref(null)
 const showFileActions = ref(false)
 const showSnippetActions = ref(false)
@@ -39,14 +46,15 @@ function detectLineEnding(code) {
 }
 
 function normalizeFile(file) {
+    const savedFile = { ...file, id: file.id ?? null, savedFilename: file.filename, savedLanguage: file.language }
     if(file.language === 'binary') {
-        return { ...file }
+        return savedFile
     }
 
     const existingLineEnding = typeof file.lineEnding === 'string' ? file.lineEnding.toUpperCase() : null
 
     return {
-        ...file,
+        ...savedFile,
         lineEnding: existingLineEnding && lineEndingOptions.includes(existingLineEnding)
             ? existingLineEnding
             : detectLineEnding(file.code ?? '')
@@ -198,6 +206,7 @@ function addFile() {
             return
         }
         const newFile = {
+            id: null,
             filename,
             language,
             code: '',
@@ -210,23 +219,26 @@ function addFile() {
 }
 
 async function save() {
+    if (saving.value) return
     if(snippet.value.title === '') {
         alert('Title required')
         return
     }
+    saving.value = true
     const loader = loading.show()
-    if(!route.params.id) {
-        const addedSnippet = await store.addSnippet(snippet.value)
-        router.push({
-            name: 'View Snippet',
-            params: {
-                id: addedSnippet.id
-            }
-        })
-    } else {
-        await store.updateSnippet(snippet.value)
+    try {
+        if(!route.params.id) {
+            const addedSnippet = await store.addSnippet(snippet.value)
+            router.push({ name: 'View Snippet', params: { id: addedSnippet.id } })
+        } else {
+            await store.updateSnippet(snippet.value)
+        }
+    } catch (error) {
+        alert(error.message)
+    } finally {
+        saving.value = false
+        loader.hide()
     }
-    loader.hide()
 }
 
 function setSnippet(snippetValue) {
@@ -258,15 +270,6 @@ async function loadSnippet() {
 }
 
 class SnippetActions {
-    static async toggleSharing() {
-        const loader = loading.show()
-        await fetch(`/snippets/${snippet.value.id}/toggle-sharing`, {
-            method: 'PUT'
-        })
-        snippet.value.shared = !snippet.value.shared
-        loader.hide()
-    }
-
     static share() {
         window.open(document.location.origin + `/snippet/${snippet.value.id}`)
     }
@@ -294,15 +297,11 @@ class FileActions {
     static showFileHistory() {
         fileHistoryModalData.value = {
             snippetId: snippet.value.id,
-            filename: activeFile.value.filename,
+            filename: activeFile.value.savedFilename ?? activeFile.value.filename,
             fileContent: activeFile.value.code,
         }
         showFileHistoryModal.value = true
         hideFileActions()
-    }
-
-    static shareFile() {
-        window.open(document.location.origin + `/snippet/${snippet.value.id}/${activeFile.value.filename}`)
     }
 
     static downloadActiveFile() {
@@ -355,14 +354,14 @@ class FileActions {
             return
         }
 
-        if('id' in snippet.value === false) {
-            snippet.value.files = snippet.value.files.filter(file => file.filename !== activeFile.value.filename)
+        if(!activeFile.value.id) {
+            snippet.value.files = snippet.value.files.filter(file => file !== activeFile.value)
             activeFile.value = snippet.value.files[0]
             return
         }
 
         const loader = loading.show()
-        await fetch(`/snippets/${snippet.value.id}/${encodeURIComponent(activeFile.value.filename)}`, {
+        await fetch(`/snippets/${snippet.value.id}/${encodeURIComponent(activeFile.value.savedFilename)}?fileId=${activeFile.value.id}`, {
             method: 'DELETE'
         })
         loader.hide()
@@ -379,21 +378,8 @@ function hideFileActions() {
 }
 
 function clickedOutside(event) {
-    const targets = document.querySelectorAll('.actions')
-
-    {
-        const withinBoundaries = event.composedPath().includes(targets[0])
-        if (!withinBoundaries) {
-            hideSnippetActions()
-        }
-    }
-
-    {
-        const withinBoundaries = event.composedPath().includes(targets[1])
-        if (!withinBoundaries) {
-            hideFileActions()
-        }
-    }
+    if (!event.target.closest('.snippet-actions')) hideSnippetActions()
+    if (!event.target.closest('.file-actions')) hideFileActions()
 }
 
 function saveOnCtrlSEventHandler(e) {
@@ -409,6 +395,7 @@ watch(headerInputRef, () => {
 })
 
 watch(activeFile, (file) => {
+    hideFileActions()
     if(file && file.language !== 'binary' && !file.lineEnding) {
         file.lineEnding = detectLineEnding(file.code ?? '')
     }
@@ -427,16 +414,16 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <Grid v-if="snippet && activeFile">
-        <Header>
+    <Grid class="snippet-editor" v-if="snippet && activeFile">
+        <Header class="editor-header">
             <SingleLineInput @input="snippet.title = $event" :ref="element => headerInputRef = element" />
-            <div>
+            <div class="toolbar">
                 <template v-if="snippet.id">
-                    <div class="ml-1rem actions" style="display: inline-block; position: relative;">
+                    <div class="snippet-actions" style="position: relative;">
                         <button @click="showSnippetActions = !showSnippetActions">Snippet Actions</button>
                         <div style="position: absolute; z-index: 1; width: 7rem; top: 32px; background: #36af8d; padding: 0.3rem; left: -5px;" v-show="showSnippetActions">
                             <div>
-                                <button @click="SnippetActions.toggleSharing" style="width: 100%">
+                                <button @click="store.setSharing(snippet, !snippet.shared)" :disabled="snippet.changingSharing" style="width: 100%">
                                     <template v-if="snippet.shared">Disable Sharing</template>
                                     <template v-else>Enable Sharing</template>
                                 </button>
@@ -450,27 +437,20 @@ onUnmounted(() => {
                         </div>
                     </div>
                 </template>
-                <div class="ml-1rem actions" style="display: inline-block; position: relative;">
-                    <button @click.stop="showFileActions = !showFileActions">File Actions</button>
-                    <div style="position: absolute; z-index: 1; width: 7rem; top: 32px; background: #36af8d; padding: 0.3rem; left: -5px;" v-show="showFileActions">
-                        <template v-if="snippet.id">
-                            <div>
-                                <button @click="FileActions.showFileHistory" style="width: 100%">History</button>
-                            </div>
-                            <div style="margin-top: 0.2rem;">
-                                <button @click="FileActions.shareFile" :disabled="!snippet.shared" style="width: 100%">Share</button>
-                            </div>
+                <div class="file-actions" @keydown.esc.stop="hideFileActions(); $refs.fileActionsButton.focus()">
+                    <button ref="fileActionsButton" :aria-expanded="showFileActions" @click="showFileActions = !showFileActions">File Actions</button>
+                    <div class="file-menu" v-show="showFileActions">
+                        <template v-if="activeFile.id">
+                            <a v-if="activeFile.savedLanguage === 'markdown'" :href="`/preview/${savedFilePath}`" target="_blank" rel="noopener">Preview saved file</a>
+                            <small v-else-if="activeFile.language === 'markdown'">Save the snippet to preview its Markdown.</small>
+                            <a v-if="snippet.shared" :href="`/snippet/${savedFilePath}`" target="_blank" rel="noopener">Open public file</a>
+                            <FileShareLink :key="activeFile.id" :file="activeFile" :open="showFileActions" @change="activeFile.share_token = $event" />
                         </template>
-                        <div style="margin-top: 0.2rem;" v-if="snippet.id"></div>
-                        <div>
-                            <button @click="FileActions.downloadActiveFile" style="width: 100%">Download</button>
-                        </div>
-                        <div style="margin-top: 0.2rem;">
-                            <button @click="FileActions.renameActiveFile" style="width: 100%">Rename</button>
-                        </div>
-                        <div style="margin-top: 0.2rem;">
-                            <button @click="FileActions.deleteActiveFile" style="width: 100%">Delete</button>
-                        </div>
+                        <small v-else>Save the snippet to share this file{{ activeFile.language === 'markdown' ? ' or preview its Markdown' : '' }}.</small>
+                        <button v-if="snippet.id" class="history-action" @click="FileActions.showFileHistory">History</button>
+                        <button @click="FileActions.downloadActiveFile">Download</button>
+                        <button @click="FileActions.renameActiveFile">Rename</button>
+                        <button @click="FileActions.deleteActiveFile">Delete</button>
                     </div>
                 </div>
                 <select class="ml-1rem" @change="changeLanguage" v-if="activeFile.language !== 'binary'">
@@ -484,7 +464,7 @@ onUnmounted(() => {
                 >
                     <option :value="option" v-for="option in lineEndingOptions">{{ option }}</option>
                 </select>
-                <button class="ml-1rem" @click="save()">Save Snippet</button>
+                <button class="ml-1rem" :disabled="saving" @click="save()">Save Snippet</button>
             </div>
         </Header>
         <div class="grid grid-layout-2">
@@ -511,3 +491,47 @@ onUnmounted(() => {
         </Modal>
     </Grid>
 </template>
+
+<style scoped>
+.snippet-editor { grid-template-columns: minmax(0, 1fr); }
+.editor-header { flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+.editor-header h2 { min-width: 10rem; }
+.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem; }
+.toolbar .ml-1rem { margin-left: 0; }
+.file-actions { position: relative; }
+.file-menu {
+    position: absolute;
+    z-index: 2;
+    top: calc(100% + 0.2rem);
+    left: 0;
+    width: 9.5rem;
+    max-height: 60vh;
+    overflow-y: auto;
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.4rem;
+    color: #102d26;
+    background: #36af8d;
+}
+.history-action { margin-top: 0.4rem; }
+.file-menu :deep(small a) { color: inherit; padding: 0.3rem; }
+.file-menu > :deep(:is(a, button)) {
+    padding: 0.4rem 0.5rem;
+    border: 1px solid #767676;
+    border-radius: 0.2rem;
+    background: ButtonFace;
+    color: ButtonText;
+    font: 0.875rem/1.25 'Segoe UI', sans-serif;
+    text-align: center;
+    text-decoration: none;
+}
+.file-menu > :deep(:is(a, button:enabled):hover) { background: color-mix(in srgb, ButtonFace 94%, ButtonText); }
+.file-menu > :deep(:is(a, button:enabled):active) { background: color-mix(in srgb, ButtonFace 84%, ButtonText); }
+.file-menu > :deep(button:disabled) { color: GrayText; }
+.toolbar :deep(:focus-visible) { outline: 2px solid #153d32; outline-offset: 1px; }
+@media (max-width: 40rem) {
+    .toolbar { position: relative; }
+    .file-actions { position: static; }
+    .file-menu { left: auto; }
+}
+</style>

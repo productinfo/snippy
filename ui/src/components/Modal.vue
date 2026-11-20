@@ -41,6 +41,10 @@ function closeModalOnBackgroundClick(e) {
 }
 
 .modal {
+    box-sizing: border-box;
+    max-width: calc(100vw - 2rem);
+    max-height: calc(100vh - 2rem);
+    overflow: auto;
     padding: 1rem;
     background-color: white;
 }

@@ -36,8 +36,11 @@ async function fetchFileHistoryFiles() {
 }
 
 async function fetchFileHistory() {
-    const response = await fetch(`/snippets/${props.snippetId}/file-history/files/${selectedFilename.value}`)
-    fileHistory.value = await response.json()
+    const filename = selectedFilename.value
+    const response = await fetch(`/snippets/${props.snippetId}/file-history/files/${encodeURIComponent(filename)}`)
+    const versions = await response.json()
+    if (filename !== selectedFilename.value) return
+    fileHistory.value = versions
     if(fileHistory.value.length > 0) {
         if (props.filename === selectedFilename.value && props.fileContent !== fileHistory.value[0].code) {
             fileHistory.value.unshift({
@@ -92,7 +95,7 @@ watch(selectedFileHistory, () => {
         return
     }
 
-    const historyItemIndex = fileHistory.value.findIndex(fileHistoryItem => fileHistoryItem.created === selectedFileHistory.value.created)
+    const historyItemIndex = fileHistory.value.indexOf(selectedFileHistory.value)
 
     let beforeSelectedFileHistory = selectedFileHistory.value
 
